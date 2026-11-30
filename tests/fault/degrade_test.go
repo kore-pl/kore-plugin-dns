@@ -46,7 +46,7 @@ func call(t *testing.T, conn net.Conn, id, method string, params any) pluginResp
 // startPluginEnv 在 startPlugin 基础上追加环境变量（注入只读状态目录、空 PATH 等）。
 func startPluginEnv(t *testing.T, binary string, extraEnv ...string) (*exec.Cmd, func() net.Conn) {
 	t.Helper()
-	sock := filepath.Join(t.TempDir(), "kore.sock")
+	sock := filepath.Join(shortSocketDir(t), "kore.sock")
 	listener, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatalf("监听临时 UDS 失败: %v", err)
@@ -126,7 +126,7 @@ func TestCorruptConfigFailsFast(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(stateDir, "config.json"), []byte("{not-json"), 0o600); err != nil {
 		t.Fatalf("写入损坏配置失败: %v", err)
 	}
-	sock := filepath.Join(t.TempDir(), "kore.sock")
+	sock := filepath.Join(shortSocketDir(t), "kore.sock")
 	listener, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatalf("监听临时 UDS 失败: %v", err)

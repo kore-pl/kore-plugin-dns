@@ -53,10 +53,25 @@ func findBinary(t *testing.T) string {
 	return built
 }
 
+// shortSocketDir 返回专用于 UDS 的短路径临时目录，避免 Linux sockaddr_un.sun_path
+// 的 108 字节上限（含结尾 NUL）。t.TempDir() 会把完整测试名拼进目录名；本仓子测试名
+// 含中文（3 字节/字），在长 TMPDIR/GOTMPDIR（如 /tmp/gotmp-faultaudit）下
+// /TestReloadDegradesExplicitly.../002/kore.sock 会达到 109 字节，bind(2) 返回 EINVAL。
+// 这里用与测试名无关的 2 字节前缀 + 随机后缀；只放 socket，状态目录仍用 t.TempDir()。
+func shortSocketDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "kd")
+	if err != nil {
+		t.Fatalf("创建短 UDS 临时目录失败: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
 // startPlugin 在临时 UDS 上拉起真实插件进程，返回进程与连接函数。
 func startPlugin(t *testing.T, binary string) (*exec.Cmd, func() net.Conn) {
 	t.Helper()
-	sock := filepath.Join(t.TempDir(), "kore.sock")
+	sock := filepath.Join(shortSocketDir(t), "kore.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatalf("监听临时 UDS 失败: %v", err)
