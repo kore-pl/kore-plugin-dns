@@ -1,3 +1,17 @@
+## 0.5.4 — 2026-11-30
+
+### 新增
+
+- 补 `tests/boundary/` 五个文件（公共假宿主 + 异常输入 / 权限 / 资源耗尽 / 并发四类边界）：方法名域与 params 形状、
+  查询名 253 字节与 63 字节标签边界、记录类型白名单、`records` 区域名校验、记录写入的 zone/name/type/TTL/value
+  组合拒绝、`reload` 未声明字段 fail-closed、只读路径与 TSIG 密钥白名单逃逸拒绝、被权限拦截时穿 `E_NEED_ROOT`、
+  单区域 500 条截断、扫描路径 50 条截断、TTL 86400/TXT 255 字节边界；含 `t.Parallel`、`go func`、`sync.WaitGroup` 并发证据。
+
+### 变更
+
+- `depth_level`: `basic` → `production`（补齐 G-20 判据①边界用例；fault 用例此前已达标）。
+- 版本 bump 0.5.3 → 0.5.4（仅测试与深度等级，patch）。
+
 ## 0.5.3 — 2026-11-25
 
 ### 新增

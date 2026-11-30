@@ -1,10 +1,10 @@
 {
   "id": "dns",
   "name": "DNS 区域 / 记录管理插件",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "protocol": "kore.plugin.v1",
   "lifecycle": "lazy",
-  "depth_level": "basic",
+  "depth_level": "production",
   "entry": "bin/dns",
   "capabilities": [
     "system:read",
@@ -36,7 +36,7 @@
     "ops",
     "web"
   ],
-  "size_bytes": 2973705,
+  "size_bytes": 2972423,
   "requires_root": true,
   "root_actions": [
     {
