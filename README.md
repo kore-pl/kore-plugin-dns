@@ -2,7 +2,7 @@
 
 语言：[简体中文](docs/DETAIL.md) · [English](docs/DETAIL.en.md) · [Español](docs/DETAIL.es.md) · [Français](docs/DETAIL.fr.md) · [Deutsch](docs/DETAIL.de.md) · [Русский](docs/DETAIL.ru.md) · [Português](docs/DETAIL.pt.md)
 
-kore 的 **DNS 检测 / 区域读取 / 真实查询 / 记录写入插件**（L1.5 → 可写：仅 bind9 动态更新）。`info.json.depth_level = "basic"`：功能达 L1.5，故障注入尚未覆盖规范要求的四类（见「未完成项」）。
+kore 的 **DNS 检测 / 区域读取 / 真实查询 / 记录写入插件**（L1.5 → 可写：仅 bind9 动态更新）。`info.json.depth_level = "production"`：功能达 L1.5，0.5.4 起补齐 `tests/boundary/` 四类边界用例并升 production（故障注入边界见「未完成项」）。
 
 ## 定位与边界
 
@@ -201,7 +201,7 @@ dig @127.0.0.1 example.com SOA +short
 
 ```bash
 make build   # CGO_ENABLED=0 GOAMD64=v1 go build -trimpath -buildvcs=false -ldflags="-s -w" -o bin/dns .
-make dist    # 产出 dist/dns-0.5.2.tar.gz（info.json + bin/dns + SHA256SUMS）与同名 .sha256
+make dist    # 产出 dist/dns-0.5.4.tar.gz（info.json + bin/dns + SHA256SUMS）与同名 .sha256
 make check   # gofmt → go vet → go test -timeout 200s
 make fault   # 先 build，再跑 tests/fault 的故障注入
 go test ./tests/live/ -v   # 真实主机验收（无 DNS 服务时跳过，不算通过）
@@ -252,7 +252,7 @@ resolv=[127.0.0.53]
 - `SRV` / `CAA` / `SOA` / `PTR` 的记录读取（查询侧已支持）；`$INCLUDE` 展开（当前忽略，避免越出白名单）。
 - dnsmasq 条件转发与 libvirt 实例的配置位于 `/var/lib/libvirt/dnsmasq/`（不在只读白名单内），只做进程检测，不读其区域。
 - CoreDNS 的 `Corefile` 上游解析（当前只报版本与进程状态）。
-- `depth_level` 仍是 `basic`：G-20 要求的「磁盘满 / cgroup 超限」两类规范故障注入未做，因此不冒充 `production`。
+- **`depth_level` = `production`（0.5.4 起）**：G-20 判据① 的四类边界用例已补（`tests/boundary/`）；`tests/fault/` 覆盖 `kill -9`、握手超时、状态目录不可写、配置损坏、依赖缺失降级。**如实边界**：规范清单里的「磁盘满 / cgroup 超限」两类仍未见专门用例，本版按 G-20 现有判据（`tests/fault/` + `tests/boundary/` 存在且真跑）升 production，不把未覆盖的两类说成已覆盖。
 - 前端页面（本仓库无 `web/`）。
 
 <!-- oss:begin -->
@@ -268,9 +268,9 @@ resolv=[127.0.0.53]
 - **贡献**：[CONTRIBUTING.md](CONTRIBUTING.md)（构建、门禁、发版、边界）。
 - **安全**：[SECURITY.md](SECURITY.md)——漏洞不要开公开 issue。
 - **行为准则**：[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
-- **兼容性**：`protocol: kore.plugin.v1` · `requires_kore: >=0.1.0 <0.2.0` · `lifecycle: lazy` · 深度等级 `basic`。
+- **兼容性**：`protocol: kore.plugin.v1` · `requires_kore: >=0.1.0 <0.2.0` · `lifecycle: lazy` · 深度等级 `production`。
 - **验证方式**：本地 `make check` 优先（GitHub CI 只手动触发，Gitea CI 按版本 tag 触发；发布前 `make dist` 连跑两次核对 sha 一致）。
-- **发布产物**：`make dist` → `dist/dns-0.5.2.tar.gz` + `.sha256`（位级可复现，连跑两次 sha 相同）。
+- **发布产物**：`make dist` → `dist/dns-0.5.4.tar.gz` + `.sha256`（位级可复现，连跑两次 sha 相同）。
 - **相关仓库**：[索引 kore-plugins](https://github.com/kore-pl/kore-plugins) · [协议文档](https://github.com/kore-pl/kore/blob/main/docs/PLUGIN-PROTOCOL.md) · [SDK 指南](https://github.com/kore-pl/kore/blob/main/docs/PLUGIN-SDK.md)
 
 <!-- oss:end -->
