@@ -1,5 +1,5 @@
 // Package fault 是 dns 插件的故障注入用例：kill -9 / 握手超时 / 状态目录不可写 /
-// 配置文件损坏 / 依赖命令缺失降级。全部针对真实 bin/dns 二进制，不 mock、不 t.Skip。
+// 配置文件损坏 / 依赖命令缺失降级。全部针对真实 bin/dns 二进制，不 mock。
 package fault
 
 import (

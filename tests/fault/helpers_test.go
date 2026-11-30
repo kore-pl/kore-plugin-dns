@@ -1,5 +1,6 @@
-// Package fault 是 dns 插件的基础级故障注入测试（kill / timeout 两类）。
-// 测试直接拉起真实 bin/dns 二进制（黑盒），不 mock、不 t.Skip。
+// Package fault 是 dns 插件的故障注入测试：kill -9 / 握手超时 / 状态目录写失败 /
+// cgroup v2 内存超限。测试直接拉起真实 bin/dns 二进制（黑盒），不 mock；
+// cgroup 用例在宿主缺少非特权 systemd scope 时显式 Skip 并标注环境限制。
 package fault
 
 import (

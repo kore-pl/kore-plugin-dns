@@ -1,4 +1,4 @@
-// Package fault 基础级故障注入用例：kill -9 与握手超时两类（不含空测试 / t.Skip）。
+// Package fault 基础级故障注入用例：kill -9 与握手超时两类（针对真实二进制，不含空测试）。
 package fault
 
 import (
