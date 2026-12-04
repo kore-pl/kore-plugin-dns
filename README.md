@@ -267,7 +267,10 @@ resolv=[127.0.0.53]
   运行时要求内核包含 kore `5877c2e` 及以后的形状，旧内核会拒绝并返回 `E_UPSTREAM` + 手工命令。
 - **NM 上游设置的 DHCP 限制**：`ipv4.ignore-auto-dns` 仍不在受控形状内，DHCP 连接可能被重新下发覆盖；
   结果里返回 `dhcp` / `ignore_auto_dns` / `manual_commands` 并明示 `note`，不宣称一定长期生效。
-- **root 成功路径未在本机验证**：本机以普通用户运行，只能验证「非 root → `E_NEED_ROOT` + hint」与「通道缺失 → `E_NEED_ROOT`」；`resolvectl flush-caches`、`systemctl start|stop|restart` 与 `nmcli connection modify/up` 以 uid=0 执行的真实成功路径**未验证**（不写成已实测）。
+- **root 成功路径的插件端到端未验证**：宿主以普通用户运行；已在临时 Ubuntu Noble VM 以 root 验证
+  `resolvectl dns <iface> <servers...>`（systemd 255，回读一致且 flush 后仍在）、`resolvectl flush-caches`
+  与 `nmcli connection modify ipv4.ignore-auto-dns yes` / `ipv4.dns` 的系统行为与回读；
+  但**未**在真实 kored（uid=0 root-action 通道）下端到端跑通，不写成已实测。
 - **dnsmasq / systemd-resolved / CoreDNS 写入**：没有等价的动态更新接口，写方法对它们一律 `E_UNSUPPORTED`（不静默失败）。
 - `SRV` / `CAA` / `SOA` / `PTR` 的记录读取（查询侧已支持）；`$INCLUDE` 展开（当前忽略，避免越出白名单）。
 - dnsmasq 条件转发与 libvirt 实例的配置位于 `/var/lib/libvirt/dnsmasq/`（不在只读白名单内），只做进程检测，不读其区域。
