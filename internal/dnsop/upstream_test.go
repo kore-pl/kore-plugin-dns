@@ -3,15 +3,20 @@ package dnsop
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/pengtang1024/kore/pkg/pluginapi"
 )
 
-// nmHost 构造「systemd-resolved + NetworkManager」的假宿主。
+// nmHost 构造「systemd-resolved + NetworkManager（DHCP 且未关闭自动 DNS）」的假宿主。
 func nmHost() *fakeHost {
 	host := systemdHost()
 	host.cmds["nmcli -t -f NAME,DEVICE connection show"] = "Wired connection 1:enp5s0\nlo:lo\n"
 	host.cmds["nmcli -t -f ipv4.dns device show enp5s0"] = "IPV4.DNS:1.1.1.1,8.8.8.8\n"
+	host.cmds["nmcli -t -f ipv4.method,ipv4.ignore-auto-dns connection show Wired connection 1"] = "ipv4.method:auto\nipv4.ignore-auto-dns:no\n"
+	host.cmds["nmcli -t -f ipv4.method,ipv4.ignore-auto-dns connection show lo"] = "ipv4.method:manual\nipv4.ignore-auto-dns:no\n"
 	return host
 }
 
@@ -73,21 +78,87 @@ func TestUpstreamGetExposesLinksAndBackend(t *testing.T) {
 	if len(result.Connections) != 2 || result.Connections[0].Device != "enp5s0" {
 		t.Fatalf("connections 不合格: %+v", result.Connections)
 	}
+	if !result.Connections[0].DHCP || result.Connections[0].Method != "auto" ||
+		result.Connections[0].IgnoreAutoDNS {
+		t.Fatalf("NM 连接 DHCP 诊断不合格: %+v", result.Connections[0])
+	}
+	if !strings.Contains(result.Hint, "ipv4.ignore-auto-dns") {
+		t.Fatalf("Hint 未提示 DHCP 自动 DNS 风险: %s", result.Hint)
+	}
 }
 
-// TestUpstreamSetWithoutNMReturnsHonestGap 无 NM 时如实 E_UNSUPPORTED，并给精确手工命令与缺口。
-func TestUpstreamSetWithoutNMReturnsHonestGap(t *testing.T) {
+// TestUpstreamSetWithoutNMAndResolvedUsesResolvectl 无 NM 但主引擎是 resolved 时走增补后的
+// `resolvectl dns <iface> <servers...>` 形状，并在回读一致时标记 applied。
+func TestUpstreamSetWithoutNMAndResolvedUsesResolvectl(t *testing.T) {
+	host := systemdHost()
+	host.cmds["resolvectl status"] = `Global
+         Protocols: -LLMNR
+
+Link 2 (enp5s0)
+       DNS Servers: 1.1.1.1 8.8.8.8
+`
+	root := &fakeRootRunner{out: RootActionOutput{ExitCode: 0}}
+	detector := Detector{Host: host, Paths: DefaultPaths(), Root: root}
+	result, perr := detector.UpstreamSet(context.Background(), "enp5s0", []string{"1.1.1.1", "8.8.8.8"}, true)
+	if perr != nil {
+		t.Fatalf("意外错误: %v", perr)
+	}
+	if result.Backend != "resolvectl" || !result.Applied || result.VerifiedBy != "resolvectl-status" {
+		t.Fatalf("结果不合格: %+v", result)
+	}
+	if len(root.calls) != 2 {
+		t.Fatalf("root 调用=%d，期望 2（dns + flush）：%+v", len(root.calls), root.calls)
+	}
+	if root.calls[0].ActionID != RootActionResolvectlDNS {
+		t.Fatalf("首个动作=%s，期望 %s", root.calls[0].ActionID, RootActionResolvectlDNS)
+	}
+	wantArgs := []string{"enp5s0", "1.1.1.1", "8.8.8.8"}
+	if strings.Join(root.calls[0].Args, ",") != strings.Join(wantArgs, ",") {
+		t.Fatalf("追加参数=%v，期望 %v", root.calls[0].Args, wantArgs)
+	}
+	if root.calls[1].ActionID != RootActionResolvedFlush || len(root.calls[1].Args) != 0 {
+		t.Fatalf("flush 调用不合格: %+v", root.calls[1])
+	}
+}
+
+// TestUpstreamSetWithoutRootNeedsRoot 无 NM + resolved 但没有提权通道时如实 E_NEED_ROOT。
+func TestUpstreamSetWithoutRootNeedsRoot(t *testing.T) {
 	detector := Detector{Host: systemdHost(), Paths: DefaultPaths()}
-	_, perr := detector.UpstreamSet(context.Background(), "enp5s0", []string{"1.1.1.1", "8.8.8.8"}, true)
+	_, perr := detector.UpstreamSet(context.Background(), "enp5s0", []string{"1.1.1.1"}, true)
+	if perr == nil || perr.Code != CodeNeedRoot {
+		t.Fatalf("错误=%v，期望 E_NEED_ROOT", perr)
+	}
+	if !strings.Contains(string(perr.Detail), "sudo resolvectl dns enp5s0 1.1.1.1") {
+		t.Fatalf("detail 未给精确命令: %s", perr.Detail)
+	}
+}
+
+// TestUpstreamSetWithoutNMAndNoResolvedUnsupported 既无 NM 也不是 resolved 时保持 E_UNSUPPORTED。
+func TestUpstreamSetWithoutNMAndNoResolvedUnsupported(t *testing.T) {
+	detector := Detector{Host: newFakeHost(), Paths: DefaultPaths()}
+	_, perr := detector.UpstreamSet(context.Background(), "enp5s0", []string{"1.1.1.1"}, true)
 	if perr == nil || perr.Code != CodeUnsupported {
 		t.Fatalf("错误=%v，期望 E_UNSUPPORTED", perr)
 	}
-	detail := string(perr.Detail)
-	if !strings.Contains(detail, "sudo resolvectl dns enp5s0 1.1.1.1 8.8.8.8") {
-		t.Fatalf("detail 未给精确命令: %s", detail)
+	if !strings.Contains(string(perr.Detail), "engine_not_resolved_and_no_nm") {
+		t.Fatalf("detail 未给缺口标识: %s", perr.Detail)
 	}
-	if !strings.Contains(detail, "kernel_root_action_shape") {
-		t.Fatalf("detail 未给缺口标识: %s", detail)
+}
+
+// TestUpstreamSetResolvectlShapeRejected 旧内核拒绝追加形状时返回 E_UPSTREAM + 手工命令。
+func TestUpstreamSetResolvectlShapeRejected(t *testing.T) {
+	root := &fakeRootRunner{
+		out: RootActionOutput{ExitCode: 1, Stderr: "E_INVALID: args do not match command shape"},
+		err: errors.New("kernel rejected append args"),
+	}
+	detector := Detector{Host: systemdHost(), Paths: DefaultPaths(), Root: root}
+	_, perr := detector.UpstreamSet(context.Background(), "enp5s0", []string{"1.1.1.1"}, true)
+	if perr == nil || perr.Code != pluginapi.E_UPSTREAM {
+		t.Fatalf("错误=%v，期望 E_UPSTREAM", perr)
+	}
+	detail := string(perr.Detail)
+	if !strings.Contains(detail, "sudo resolvectl dns enp5s0 1.1.1.1") || !strings.Contains(detail, "5877c2e") {
+		t.Fatalf("detail 未给手工命令或形状缺口: %s", detail)
 	}
 }
 
@@ -101,6 +172,13 @@ func TestUpstreamSetViaNmcli(t *testing.T) {
 	}
 	if !result.Applied || result.Connection != "Wired connection 1" || len(result.Servers) != 2 {
 		t.Fatalf("结果不合格: %+v", result)
+	}
+	if !result.DHCP || result.IgnoreAutoDNS {
+		t.Fatalf("DHCP 诊断不合格: %+v", result)
+	}
+	if len(result.ManualCommands) != 2 ||
+		!strings.Contains(result.ManualCommands[0], "ipv4.ignore-auto-dns yes") {
+		t.Fatalf("应给出 ignore-auto-dns 手工命令: %+v", result.ManualCommands)
 	}
 	if len(root.calls) != 2 {
 		t.Fatalf("root 调用=%d，期望 2（modify + up）：%+v", len(root.calls), root.calls)

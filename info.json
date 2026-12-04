@@ -1,7 +1,7 @@
 {
   "id": "dns",
   "name": "DNS 区域 / 记录管理插件",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "protocol": "kore.plugin.v1",
   "lifecycle": "lazy",
   "depth_level": "production",
@@ -90,6 +90,13 @@
       "timeout_s": 60,
       "irreversible": false,
       "description": "重新激活 NetworkManager 连接使 DNS 设置生效（连接名由插件经受控 Tail 追加）"
+    },
+    {
+      "id": "resolvectl-dns",
+      "argv": ["/usr/bin/resolvectl", "dns"],
+      "timeout_s": 15,
+      "irreversible": false,
+      "description": "设置指定链路的 DNS 上游（链路名与服务器列表由插件经受控 Tail 追加；运行期生效，不写配置文件，重启/链路重置后可能丢失）"
     }
   ]
 }

@@ -1,3 +1,22 @@
+## 0.6.1 — 2026-12-04
+
+### 新增
+
+- `resolvectl-dns` root action（`/usr/bin/resolvectl dns`，iface 与 servers 走受控 Tail）：
+  无 NetworkManager 且主引擎为 systemd-resolved 时，`dns.upstream.set` 直接经内核通道执行
+  `resolvectl dns <iface> <servers...>`，并用 `resolvectl status` 回读校验；成功后尽力刷新缓存。
+  旧内核（不含 kore `5877c2e` 的追加形状）拒绝时返回 `E_UPSTREAM` + 精确手工命令。
+- `dns.upstream.get` / `set` 增加 NM 连接的 `method` / `ignore_auto_dns` / `dhcp` 诊断；
+  DHCP 且未关闭自动 DNS 时，`set` 返回 `manual_commands`
+  （`nmcli connection modify <conn> ipv4.ignore-auto-dns yes` + `connection up`），不伪造已关闭。
+- `dns.upstream.set` 结果新增 `dhcp` / `ignore_auto_dns` / `manual_commands`。
+
+### 变更
+
+- `kore/pkg/pluginapi` 0.5.0 → 0.6.1（仅本地模块代理，重建步骤见 `docs/SDK-LOCAL-PROXY.md`）。
+- root_actions 6 → 7（新增 `resolvectl-dns`；既有 6 条无变化）。
+- 版本 bump 0.6.0 → 0.6.1。
+
 ## 0.6.0 — 2026-12-04
 
 ### 新增

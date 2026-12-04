@@ -39,6 +39,8 @@ const (
 	RootActionNmcliModify = "nmcli-connection-modify"
 	// RootActionNmcliUp 重新激活 NetworkManager 连接使 DNS 生效。
 	RootActionNmcliUp = "nmcli-connection-up"
+	// RootActionResolvectlDNS 设置指定链路的 DNS 上游（iface 与 servers 走受控 Tail）。
+	RootActionResolvectlDNS = "resolvectl-dns"
 )
 
 // ResolvedFlushArgv 是声明给内核的固定 argv，也是 info.json 的唯一真源（测试逐字比对）。
@@ -55,6 +57,7 @@ var RootActionArgv = map[string][]string{
 	RootActionSystemctlRestart: {"systemctl", "restart"},
 	RootActionNmcliModify:      {"nmcli", "connection", "modify"},
 	RootActionNmcliUp:          {"nmcli", "connection", "up"},
+	RootActionResolvectlDNS:    {"/usr/bin/resolvectl", "dns"},
 }
 
 // ResolvedFlushCommand 是结果里展示给用户的可读命令（不含绝对路径）。
