@@ -1,7 +1,7 @@
 {
   "id": "dns",
   "name": "DNS 区域 / 记录管理插件",
-  "version": "0.5.4",
+  "version": "0.6.0",
   "protocol": "kore.plugin.v1",
   "lifecycle": "lazy",
   "depth_level": "production",
@@ -21,7 +21,14 @@
     "dns.addRecord": "system:admin",
     "dns.updateRecord": "system:admin",
     "dns.deleteRecord": "system:admin",
-    "dns.reload": "system:admin"
+    "dns.reload": "system:admin",
+    "dns.engine.start": "system:admin",
+    "dns.engine.stop": "system:admin",
+    "dns.engine.restart": "system:admin",
+    "dns.engine.upgrade": "system:read",
+    "dns.upstream.get": "system:read",
+    "dns.upstream.set": "system:admin",
+    "dns.logs": "system:read"
   },
   "triggers": [],
   "requires_kore": ">=0.1.0 <0.2.0",
@@ -48,6 +55,41 @@
       "timeout_s": 15,
       "irreversible": false,
       "description": "刷新 systemd-resolved 缓存（dns.reload 在 systemd-resolved 引擎下经内核提权通道执行；固定 argv，不改 /etc/resolv.conf，不写任何文件）"
+    },
+    {
+      "id": "systemctl-start",
+      "argv": ["systemctl", "start"],
+      "timeout_s": 30,
+      "irreversible": false,
+      "description": "启动 DNS 引擎 systemd 单元（unit 由插件按引擎映射追加；受保护单元在形状层拒绝）"
+    },
+    {
+      "id": "systemctl-stop",
+      "argv": ["systemctl", "stop"],
+      "timeout_s": 60,
+      "irreversible": false,
+      "description": "停止 DNS 引擎 systemd 单元（unit 由插件按引擎映射追加；会中断本机解析，需二次确认）"
+    },
+    {
+      "id": "systemctl-restart",
+      "argv": ["systemctl", "restart"],
+      "timeout_s": 60,
+      "irreversible": false,
+      "description": "重启 DNS 引擎 systemd 单元（unit 由插件按引擎映射追加；需二次确认）"
+    },
+    {
+      "id": "nmcli-connection-modify",
+      "argv": ["nmcli", "connection", "modify"],
+      "timeout_s": 30,
+      "irreversible": false,
+      "description": "修改 NetworkManager 连接的 ipv4.dns（连接名与 DNS 列表由插件经受控 Tail 追加；不改配置文件内容）"
+    },
+    {
+      "id": "nmcli-connection-up",
+      "argv": ["nmcli", "connection", "up"],
+      "timeout_s": 60,
+      "irreversible": false,
+      "description": "重新激活 NetworkManager 连接使 DNS 设置生效（连接名由插件经受控 Tail 追加）"
     }
   ]
 }

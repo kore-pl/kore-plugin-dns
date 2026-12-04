@@ -59,7 +59,10 @@ func TestRootActionsMatchCode(t *testing.T) {
 	if !info.RequiresRoot {
 		t.Fatal("声明了 root_actions 时必须 requires_root=true")
 	}
-	codeIDs := map[string]bool{dnsop.RootActionResolvedFlush: true}
+	codeIDs := map[string]bool{}
+	for id := range dnsop.RootActionArgv {
+		codeIDs[id] = true
+	}
 	if len(info.RootActions) != len(codeIDs) {
 		t.Fatalf("info.json 声明 %d 条 root_actions，代码引用 %d 条（必须一一对应）",
 			len(info.RootActions), len(codeIDs))
@@ -68,21 +71,20 @@ func TestRootActionsMatchCode(t *testing.T) {
 		if !codeIDs[action.ID] {
 			t.Fatalf("声明 %q 在代码中没有对应常量/调用点（声明未使用）", action.ID)
 		}
-		if action.ID == dnsop.RootActionResolvedFlush {
-			if len(action.Argv) != len(dnsop.ResolvedFlushArgv) {
-				t.Fatalf("argv 长度=%d，代码常量=%d", len(action.Argv), len(dnsop.ResolvedFlushArgv))
-			}
-			for index := range action.Argv {
-				if action.Argv[index] != dnsop.ResolvedFlushArgv[index] {
-					t.Fatalf("argv[%d]=%q，代码常量=%q", index, action.Argv[index], dnsop.ResolvedFlushArgv[index])
-				}
+		wantArgv := dnsop.RootActionArgv[action.ID]
+		if len(action.Argv) != len(wantArgv) {
+			t.Fatalf("%s 的 argv 长度=%d，代码常量=%d", action.ID, len(action.Argv), len(wantArgv))
+		}
+		for index := range action.Argv {
+			if action.Argv[index] != wantArgv[index] {
+				t.Fatalf("%s 的 argv[%d]=%q，代码常量=%q", action.ID, index, action.Argv[index], wantArgv[index])
 			}
 		}
 		if action.TimeoutS < 1 || action.TimeoutS > 300 {
 			t.Fatalf("%s 的 timeout_s=%d 超出协议区间 1–300", action.ID, action.TimeoutS)
 		}
 		if action.Irreversible {
-			t.Fatalf("%s 声明为不可逆：本插件只声明只读/可逆动作（刷新缓存可重复执行）", action.ID)
+			t.Fatalf("%s 声明为不可逆：本插件只声明可逆动作", action.ID)
 		}
 		if action.Description == "" {
 			t.Fatalf("%s 缺少 description（启用确认要展示给用户）", action.ID)
@@ -102,8 +104,10 @@ func TestRootActionsMatchCode(t *testing.T) {
 	for _, action := range info.RootActions {
 		declared[action.ID] = true
 	}
-	if !declared[dnsop.RootActionResolvedFlush] {
-		t.Fatalf("代码常量 %q 未在 info.json 声明", dnsop.RootActionResolvedFlush)
+	for id := range dnsop.RootActionArgv {
+		if !declared[id] {
+			t.Fatalf("代码常量 %q 未在 info.json 声明", id)
+		}
 	}
 }
 

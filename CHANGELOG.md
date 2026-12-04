@@ -1,3 +1,25 @@
+## 0.6.0 — 2026-12-04
+
+### 新增
+
+- `dns.engine.start` / `stop` / `restart`（D5）：解析主引擎的 systemd 单元后经内核 root-action 执行
+  `systemctl <动词> <unit>`；`stop` / `restart` 强制 `confirm=true`；动作后回读 `running` / `enabled` / `version`。
+  提权通道缺失 → `E_NEED_ROOT` + 手工命令。
+- `dns.engine.upgrade`（D10）：只读查询 apt / dnf 的已装与候选版本，返回可复制升级命令，`executed` 恒为 false。
+- `dns.upstream.get`（D4）：主引擎上游 + `/etc/resolv.conf` nameserver + `resolvectl status` 逐链路 DNS +
+  NetworkManager 连接，标记 `can_set` / `backend`。
+- `dns.upstream.set`（D4）：经 `nmcli connection modify ipv4.dns` + `connection up` 设置链路 DNS 并回读校验；
+  无 NetworkManager 时 `E_UNSUPPORTED` + `blocked_reason=kernel_root_action_shape` + 精确手工 `resolvectl dns` 命令。
+  这是对 `dnsSet` 旧阻塞的可用落地方案（NM 可用则落地，否则如实给缺口）。
+- `dns.logs`（D9）：`journalctl -u <unit> -n N --no-pager`；无读权限 → `E_NEED_ROOT`。
+- `dns.status` 的每个引擎新增 `unit` 与 `enabled`（开机自启态）。
+
+### 变更
+
+- `kore/pkg/pluginapi` 0.1.3 → 0.5.0（`systemctl` 受控写动词与 `nmcli` 连接级写形状）。
+- 声明 5 条 root_actions：`resolved-flush-caches`、`systemctl-start/stop/restart`、`nmcli-connection-modify/up`。
+- 版本 bump 0.5.4 → 0.6.0（minor：新增方法面与 root_actions）。
+
 ## 0.5.4 — 2026-11-30
 
 ### 新增

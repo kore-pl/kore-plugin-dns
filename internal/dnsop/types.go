@@ -37,6 +37,8 @@ const (
 	CodeNoEngine = "E_NO_ENGINE"
 	// CodeUpstream 表示查询链路本身失败（dig/nslookup/Go 解析器都不可用）。
 	CodeUpstream = "E_UPSTREAM"
+	// CodeUnsupported 表示当前内核形状/引擎能力不支持该动作（如实拒绝，不静默降级）。
+	CodeUnsupported = "E_UNSUPPORTED"
 )
 
 const (
@@ -101,6 +103,10 @@ type EngineStatus struct {
 	Primary bool `json:"primary"`
 	// Version 是探测到的版本；探不到为空串（不猜）。
 	Version string `json:"version"`
+	// Unit 是该引擎对应的 systemd 单元名（启停 / 日志 / 自启探测用）；非 systemd 托管时为空。
+	Unit string `json:"unit,omitempty"`
+	// Enabled 是开机自启状态（enabled / disabled / static / masked / unknown，原样透传 systemd）。
+	Enabled string `json:"enabled,omitempty"`
 	// Listening 是归属该引擎的监听套接字。
 	Listening []Listening `json:"listening"`
 	// Upstreams 是该引擎配置的上游 DNS。

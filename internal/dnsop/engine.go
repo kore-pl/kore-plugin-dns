@@ -179,8 +179,9 @@ func (d Detector) probeSystemdResolved(ctx context.Context, paths Paths) EngineS
 		Name:        engineNames[EngineSystemdResolved],
 		ConfigPaths: []string{"/etc/systemd/resolved.conf"},
 	}
-	status.Running = d.serviceActive(ctx, "systemd-resolved") ||
-		d.processRunning(ctx, "systemd-resolve", "systemd-resolved")
+	unit, active, enabled := d.serviceUnitState(ctx, "systemd-resolved")
+	status.Unit, status.Enabled = unit, enabled
+	status.Running = active || d.processRunning(ctx, "systemd-resolve", "systemd-resolved")
 	if versionOut, err := d.Host.Run(ctx, "resolvectl", "--version"); err == nil {
 		status.Version = parseSystemdVersion(versionOut)
 	} else if versionOut, err := d.Host.Run(ctx, "systemctl", "--version"); err == nil {
@@ -206,7 +207,9 @@ func (d Detector) probeDnsmasq(ctx context.Context, paths Paths) EngineStatus {
 		Name:        engineNames[EngineDnsmasq],
 		ConfigPaths: []string{paths.DnsmasqConf, paths.DnsmasqDir},
 	}
-	status.Running = d.serviceActive(ctx, "dnsmasq") || d.processRunning(ctx, "dnsmasq")
+	unit, active, enabled := d.serviceUnitState(ctx, "dnsmasq")
+	status.Unit, status.Enabled = unit, enabled
+	status.Running = active || d.processRunning(ctx, "dnsmasq")
 	if versionOut, err := d.Host.Run(ctx, "dnsmasq", "--version"); err == nil {
 		status.Version = parseDnsmasqVersion(versionOut)
 	} else if _, pathErr := d.Host.LookPath("dnsmasq"); pathErr != nil {
@@ -224,7 +227,9 @@ func (d Detector) probeBind9(ctx context.Context, paths Paths) EngineStatus {
 		Name:        engineNames[EngineBind9],
 		ConfigPaths: []string{paths.BindConf, filepath.Dir(paths.BindConf), paths.BindZoneDir},
 	}
-	status.Running = d.serviceActive(ctx, "named", "bind9") || d.processRunning(ctx, "named")
+	unit, active, enabled := d.serviceUnitState(ctx, "named", "bind9")
+	status.Unit, status.Enabled = unit, enabled
+	status.Running = active || d.processRunning(ctx, "named")
 	if versionOut, err := d.Host.Run(ctx, "named", "-v"); err == nil {
 		status.Version = parseBindVersion(versionOut)
 	} else if _, pathErr := d.Host.LookPath("named"); pathErr != nil {
@@ -243,7 +248,9 @@ func (d Detector) probeCoreDNS(ctx context.Context) EngineStatus {
 		ConfigPaths: []string{"/etc/coredns/Corefile"},
 		Note:        "Corefile 不在只读白名单内，上游未解析",
 	}
-	status.Running = d.serviceActive(ctx, "coredns") || d.processRunning(ctx, "coredns")
+	unit, active, enabled := d.serviceUnitState(ctx, "coredns")
+	status.Unit, status.Enabled = unit, enabled
+	status.Running = active || d.processRunning(ctx, "coredns")
 	if versionOut, err := d.Host.Run(ctx, "coredns", "-version"); err == nil {
 		status.Version = parseCoreDNSVersion(versionOut)
 	} else if _, pathErr := d.Host.LookPath("coredns"); pathErr != nil {
@@ -262,6 +269,32 @@ func (d Detector) serviceActive(ctx context.Context, units ...string) bool {
 		}
 	}
 	return false
+}
+
+// serviceUnitState 探测引擎的 systemd 单元名、运行态与开机自启态。
+//
+// 按 units 顺序尝试：命中 active 的单元优先返回；都不 active 时返回第一个有应答的单元
+// （用于「已安装但未启动」时仍能给出启停目标）。完全无应答返回空单元 + unknown。
+func (d Detector) serviceUnitState(ctx context.Context, units ...string) (string, bool, string) {
+	firstUnit := ""
+	firstEnabled := "unknown"
+	for _, unit := range units {
+		activeOut, activeErr := d.Host.Run(ctx, "systemctl", "is-active", unit)
+		enabledOut, enabledErr := d.Host.Run(ctx, "systemctl", "is-enabled", unit)
+		enabled := "unknown"
+		if enabledErr == nil {
+			enabled = strings.TrimSpace(strings.SplitN(enabledOut, "\n", 2)[0])
+		}
+		active := activeErr == nil && strings.TrimSpace(activeOut) == "active"
+		if firstUnit == "" && (activeErr == nil || enabledErr == nil) {
+			firstUnit = unit
+			firstEnabled = enabled
+		}
+		if active {
+			return unit, true, enabled
+		}
+	}
+	return firstUnit, false, firstEnabled
 }
 
 // processRunning 判断进程名是否在跑（只匹配精确进程名，不做模式匹配）。

@@ -11,9 +11,10 @@ import (
 )
 
 // Methods 返回 DNS 业务方法名（不含 config.* 与 kore.* 协议方法）。
-// 前四个只读；后三个是 bind9 动态更新写入（RFC 2136，无需 root）。
+// 前四个只读；record.* 是 bind9 动态更新写入；engine.* / upstream.* / logs 是引擎生命周期。
 func Methods() []string {
-	return []string{"status", "zones", "records", "query", "record.add", "record.update", "record.delete", "addRecord", "updateRecord", "deleteRecord", "reload"}
+	return []string{"status", "zones", "records", "query", "record.add", "record.update", "record.delete", "addRecord", "updateRecord", "deleteRecord", "reload",
+		"engine.start", "engine.stop", "engine.restart", "engine.upgrade", "upstream.get", "upstream.set", "logs"}
 }
 
 // statusParams 是 dns.status / dns.zones 的入参：engine 可选，用于强制/过滤引擎。
@@ -32,6 +33,32 @@ type reloadParams struct {
 type recordsParams struct {
 	Zone string `json:"zone"`
 }
+
+// engineActionParams 是 dns.engine.start / stop / restart 的入参。
+type engineActionParams struct {
+	Engine  string `json:"engine"`
+	Confirm bool   `json:"confirm"`
+}
+
+// logsParams 是 dns.logs 的入参。
+type logsParams struct {
+	Engine string `json:"engine"`
+	Lines  int    `json:"lines"`
+}
+
+// upstreamSetParams 是 dns.upstream.set 的入参。
+type upstreamSetParams struct {
+	Iface   string   `json:"iface"`
+	Servers []string `json:"servers"`
+	Confirm bool     `json:"confirm"`
+}
+
+// DNS 日志行数边界（与 container.logs 同口径）。
+const (
+	defaultLogLines = 100
+	minLogLines     = 10
+	maxLogLines     = 2000
+)
 
 // queryParams 是 dns.query 的入参。
 type queryParams struct {
@@ -131,6 +158,75 @@ func (d Detector) Call(ctx context.Context, method string, params json.RawMessag
 			return nil, perr
 		}
 		return encodeResult("dns.reload", result)
+	case "engine.start", "engine.stop", "engine.restart":
+		action := strings.TrimPrefix(method, "engine.")
+		var p engineActionParams
+		if perr := decodeParams(params, &p); perr != nil {
+			return nil, perr
+		}
+		if perr := validateEngineParam(p.Engine); perr != nil {
+			return nil, perr
+		}
+		if action != "start" && !p.Confirm {
+			return nil, invalidParam(action + " 会中断本机 DNS 解析，需要二次确认：请传 confirm=true 后重试")
+		}
+		result, perr := d.ControlEngine(ctx, action, p.Engine)
+		if perr != nil {
+			return nil, perr
+		}
+		return encodeResult("dns."+method, result)
+	case "engine.upgrade":
+		var p statusParams
+		if perr := decodeParams(params, &p); perr != nil {
+			return nil, perr
+		}
+		if perr := validateEngineParam(p.Engine); perr != nil {
+			return nil, perr
+		}
+		result, perr := d.UpgradeEngine(ctx, p.Engine)
+		if perr != nil {
+			return nil, perr
+		}
+		return encodeResult("dns.engine.upgrade", result)
+	case "logs":
+		var p logsParams
+		if perr := decodeParams(params, &p); perr != nil {
+			return nil, perr
+		}
+		if perr := validateEngineParam(p.Engine); perr != nil {
+			return nil, perr
+		}
+		lines := p.Lines
+		if lines == 0 {
+			lines = defaultLogLines
+		}
+		if lines < minLogLines || lines > maxLogLines {
+			return nil, invalidParam("lines 超出 [10, 2000]：请填入该范围内的行数")
+		}
+		result, perr := d.Logs(ctx, p.Engine, lines)
+		if perr != nil {
+			return nil, perr
+		}
+		return encodeResult("dns.logs", result)
+	case "upstream.get":
+		var p statusParams
+		if perr := decodeParams(params, &p); perr != nil {
+			return nil, perr
+		}
+		if perr := validateEngineParam(p.Engine); perr != nil {
+			return nil, perr
+		}
+		return encodeResult("dns.upstream.get", d.UpstreamGet(ctx, p.Engine))
+	case "upstream.set":
+		var p upstreamSetParams
+		if perr := decodeParams(params, &p); perr != nil {
+			return nil, perr
+		}
+		result, perr := d.UpstreamSet(ctx, p.Iface, p.Servers, p.Confirm)
+		if perr != nil {
+			return nil, perr
+		}
+		return encodeResult("dns.upstream.set", result)
 	default:
 		return nil, &pluginapi.Error{Code: pluginapi.E_NOTFOUND, Message: "未知 DNS 方法：" + method}
 	}

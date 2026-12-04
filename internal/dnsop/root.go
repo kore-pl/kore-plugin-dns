@@ -27,11 +27,35 @@ import (
 // id 与 info.json 的 root_actions[].id 必须逐字一致（测试守护）。
 const RootActionResolvedFlush = "resolved-flush-caches"
 
+// 引擎生命周期与上游设置使用的 root 动作 id（与 info.json 逐字一致，测试守护）。
+const (
+	// RootActionSystemctlStart 启动 DNS 引擎单元。
+	RootActionSystemctlStart = "systemctl-start"
+	// RootActionSystemctlStop 停止 DNS 引擎单元。
+	RootActionSystemctlStop = "systemctl-stop"
+	// RootActionSystemctlRestart 重启 DNS 引擎单元。
+	RootActionSystemctlRestart = "systemctl-restart"
+	// RootActionNmcliModify 修改 NetworkManager 连接的 DNS 上游。
+	RootActionNmcliModify = "nmcli-connection-modify"
+	// RootActionNmcliUp 重新激活 NetworkManager 连接使 DNS 生效。
+	RootActionNmcliUp = "nmcli-connection-up"
+)
+
 // ResolvedFlushArgv 是声明给内核的固定 argv，也是 info.json 的唯一真源（测试逐字比对）。
 //
 // 用绝对路径而不是命令名：审计里能看到实际执行的程序，且不受 kored 进程 PATH 影响。
 // /usr/bin 在 sysBinaryDirs 白名单内（合并 /usr 的 systemd 发行版均在此）。
 var ResolvedFlushArgv = []string{"/usr/bin/resolvectl", "flush-caches"}
+
+// RootActionArgv 是全部 root 动作声明的 argv 唯一真源（info.json 与测试逐字比对）。
+var RootActionArgv = map[string][]string{
+	RootActionResolvedFlush:    ResolvedFlushArgv,
+	RootActionSystemctlStart:   {"systemctl", "start"},
+	RootActionSystemctlStop:    {"systemctl", "stop"},
+	RootActionSystemctlRestart: {"systemctl", "restart"},
+	RootActionNmcliModify:      {"nmcli", "connection", "modify"},
+	RootActionNmcliUp:          {"nmcli", "connection", "up"},
+}
 
 // ResolvedFlushCommand 是结果里展示给用户的可读命令（不含绝对路径）。
 const ResolvedFlushCommand = "resolvectl flush-caches"
@@ -70,26 +94,62 @@ func rootChannelUnavailable() *pluginapi.Error {
 	}
 }
 
-// rootActionFailed 把通道错误映射成结构化错误：内核明确 E_NEED_ROOT 时保留该码，
+// rootChannelUnavailableFor 构造指定动作的「提权通道未注入」E_NEED_ROOT。
+func rootChannelUnavailableFor(action, command string) *pluginapi.Error {
+	return &pluginapi.Error{
+		Code:    CodeNeedRoot,
+		Message: "E_NEED_ROOT: 提权通道不可用，无法执行 " + command,
+		Detail: encodeDetail(map[string]string{
+			"hint": "该动作需要 root：请用 sudo 启动 kored（内核以 uid=0 执行声明过的 root_actions），" +
+				"或手工执行 sudo " + command + "；直接运行插件时没有提权通道，插件也不会自行 sudo。",
+			"action": action,
+		}),
+	}
+}
+
+// rootActionFailedFor 把通道错误映射成结构化错误：内核明确 E_NEED_ROOT 时保留该码，
 // 其余（HTTP/协议/执行失败）归 E_UPSTREAM——不把非权限错误伪装成 root 问题。
-func rootActionFailed(out RootActionOutput, err error) *pluginapi.Error {
+func rootActionFailedFor(out RootActionOutput, err error, action, command string) *pluginapi.Error {
 	detail := map[string]string{
-		"action": RootActionResolvedFlush,
+		"action": action,
 		"error":  truncate(err.Error(), 500),
 	}
 	code := pluginapi.E_UPSTREAM
-	message := "E_UPSTREAM: 提权通道执行 resolvectl flush-caches 失败"
+	message := "E_UPSTREAM: 提权通道执行 " + command + " 失败"
 	if strings.Contains(err.Error(), CodeNeedRoot) {
 		code = CodeNeedRoot
-		message = "E_NEED_ROOT: 刷新 systemd-resolved 缓存需要 root"
+		message = "E_NEED_ROOT: " + command + " 需要 root"
 		detail["hint"] = "请用 sudo 启动 kored（非 root 时内核提权通道返回 E_NEED_ROOT），" +
-			"或手工执行 sudo resolvectl flush-caches。"
+			"或手工执行 sudo " + command + "。"
 	} else {
 		detail["hint"] = "确认内核与插件版本匹配、root_actions 声明未被拒绝；" +
-			"必要时手工执行 sudo resolvectl flush-caches 并查看内核审计日志。"
+			"必要时手工执行 sudo " + command + " 并查看内核审计日志。"
 	}
 	if snippet := strings.TrimSpace(out.Stderr); snippet != "" {
 		detail["stderr"] = truncate(snippet, 1000)
 	}
 	return &pluginapi.Error{Code: code, Message: message, Detail: encodeDetail(detail)}
+}
+
+// rootActionFailed 是 resolved-flush-caches 的专用包装（保留原有调用面）。
+func rootActionFailed(out RootActionOutput, err error) *pluginapi.Error {
+	return rootActionFailedFor(out, err, RootActionResolvedFlush, ResolvedFlushCommand)
+}
+
+// rootActionExitFailed 把「动作执行了但退出码非 0」映射为 E_UPSTREAM（不冒充 E_NEED_ROOT）。
+func rootActionExitFailed(out RootActionOutput, command string) *pluginapi.Error {
+	detail := map[string]string{
+		"command": command,
+		"hint":    "命令退出码非 0：检查服务名、权限与 systemd 状态后重试；也可手工执行 sudo " + command + " 查看完整输出。",
+	}
+	if snippet := strings.TrimSpace(out.Stderr); snippet != "" {
+		detail["stderr"] = truncate(snippet, 1000)
+	} else if snippet := strings.TrimSpace(out.Stdout); snippet != "" {
+		detail["stdout"] = truncate(snippet, 1000)
+	}
+	return &pluginapi.Error{
+		Code:    pluginapi.E_UPSTREAM,
+		Message: "E_UPSTREAM: " + command + " 退出码非 0",
+		Detail:  encodeDetail(detail),
+	}
 }

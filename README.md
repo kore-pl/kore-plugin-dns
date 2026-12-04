@@ -7,11 +7,11 @@ kore 的 **DNS 检测 / 区域读取 / 真实查询 / 记录写入插件**（L1.
 ## 定位与边界
 
 - **引擎无关**：同一套结果形状覆盖 `systemd-resolved` / `dnsmasq` / `bind9` / `coredns`，UI 不需要按引擎分支。
-- **不内置 DNS 服务**：插件只检测、只读取、只查询宿主已有服务，不安装、不启停、不写任何宿主配置。
+- **不内置 DNS 服务**：插件只检测、只读取、只查询宿主已有服务，不安装 DNS 服务、不写任何宿主配置文件；引擎启停与上游设置只经内核 root-action 通道执行声明过的固定命令。
 - **可写但不需要 root**：`record.add` / `record.update` / `record.delete` 走 bind9 的 **RFC 2136 动态更新**（固定 argv 的 `nsupdate -k <TSIG>`，脚本走 stdin），以插件自身用户执行；不写宿主配置文件、**记录变更不需要 reload**（立即生效）、不经 `root_actions`。`dns.reload` 只用于手工改过 zone 文件或 `named.conf` 之后的重新加载。插件永不提权，也绝不 `exec sudo`。
-- **唯一的 root 动作（0.5.0）**：`resolved-flush-caches` → `/usr/bin/resolvectl flush-caches`，由内核以 uid=0 执行，供 `dns.reload` 在 systemd-resolved 引擎下刷新缓存。`requires_root: true` 只声明这一条；bind9 的 `rndc` / zone 写入**没有**声明（理由见下文「root_actions 边界」）。
-- 协议：`kore.plugin.v1`，`lifecycle = lazy`，唯一外部依赖 `github.com/pengtang1024/kore/pkg/pluginapi v0.1.3`（其余为标准库）。
-- 能力声明保持 `system:read`（插件自身只需读文件/只读命令；动态更新用插件用户的 TSIG 密钥，不需要宿主特权），另声明 `system:admin` 作为提权通道的调用前提。方法级 `method_capabilities` 把**调用方**要求下沉：4 个只读方法（`status` / `zones` / `records` / `query`）`system:read`，7 个写方法（`record.add/update/delete`、`addRecord/updateRecord/deleteRecord`、`reload`）`system:admin`。
+- **root 动作（0.6.0 起五条）**：`resolved-flush-caches`（`resolvectl flush-caches`）、`systemctl-start/stop/restart`（DNS 引擎单元启停）、`nmcli-connection-modify` / `nmcli-connection-up`（NetworkManager 连接 DNS 上游），全部由内核以 uid=0 执行固定 argv；bind9 的 `rndc` / zone 写入**没有**声明（理由见下文「root_actions 边界」）。
+- 协议：`kore.plugin.v1`，`lifecycle = lazy`，唯一外部依赖 `github.com/pengtang1024/kore/pkg/pluginapi v0.5.0`（其余为标准库）。
+- 能力声明保持 `system:read`，另声明 `system:admin` 作为提权通道的调用前提。方法级 `method_capabilities` 把**调用方**要求下沉：只读方法（`status` / `zones` / `records` / `query` / `engine.upgrade` / `upstream.get` / `logs`）`system:read`；写方法（`record.*`、`addRecord/updateRecord/deleteRecord`、`reload`、`engine.start/stop/restart`、`upstream.set`）`system:admin`。
 
 ## 方法表
 
@@ -27,6 +27,11 @@ kore 的 **DNS 检测 / 区域读取 / 真实查询 / 记录写入插件**（L1.
 | `dns.addRecord` / `updateRecord` / `deleteRecord` | 0.4.0 兼容写入口 `{zone, name, type, ttl?, value, old_value?}`：按引擎分派——bind9 走 RFC 2136（同 `record.*` 通道），dnsmasq 写插件状态目录内的 hosts 片段（只支持 `A`/`AAAA`/`CNAME`，其余类型 `E_UNSUPPORTED`），systemd-resolved / CoreDNS 不支持 |
 | `dns.reload` | **记录变更不需要它**（RFC 2136 动态更新立即生效）；只用于手工改过 zone 文件 / `named.conf` 之后。`{zone?}` → 按引擎：**bind9** 执行 `rndc reload [zone]`（省略 zone = 重载整个引擎）；**systemd-resolved** 经内核提权通道执行 `resolvectl flush-caches`（无区域概念，带 zone → `E_INVALID`）；**dnsmasq** 返回 `reload_required=true`（插件不启停宿主服务）；返回 `{engine, reloaded, reload_required, command?, hint}`；**不接受 `engine`**（引擎由配置/探测决定，未声明字段 → `E_INVALID`）；拿不到 root/提权通道时 `E_NEED_ROOT` + hint |
 | `dns.config.get` / `dns.config.set` | 配置契约（引擎、四个只读路径、查询超时），0600 原子落盘、保存即生效 |
+| `dns.engine.start` / `stop` / `restart` | 引擎启停 `{engine?, confirm}`：解析主引擎与其 systemd 单元，经内核 root-action 执行 `systemctl <动词> <unit>`；`stop` / `restart` 必须 `confirm=true`；返回动作后回读的 `running` / `enabled` / `version` |
+| `dns.engine.upgrade` | 引擎升级计划 `{engine?}`：只读查询 apt / dnf 的已装与候选版本，返回 `commands[]`，`executed` 恒为 false（形状表无包管理器，插件不代执行） |
+| `dns.upstream.get` | 上游读取 `{engine?}`：主引擎上游 + `/etc/resolv.conf` nameserver + `resolvectl status` 逐链路 DNS + NetworkManager 连接；标记 `can_set` / `backend` |
+| `dns.upstream.set` | 上游设置 `{iface, servers[], confirm:true}`：经 `nmcli connection modify ipv4.dns` + `connection up` 落地并回读设备 DNS；无 NM 时 `E_UNSUPPORTED` + 精确手工 `resolvectl dns` 命令与内核形状缺口说明 |
+| `dns.logs` | 引擎日志 `{engine?, lines?}`（默认 100，范围 10–2000）：`journalctl -u <unit> -n N --no-pager`；无 journald 读权限 → `E_NEED_ROOT` |
 | `kore.ping` / `kore.reload` / `kore.shutdown` | 协议必选方法；`kore.reload` 重读配置并返回 `config_digest` |
 
 ### 检测口径（可复现）
@@ -37,6 +42,8 @@ kore 的 **DNS 检测 / 区域读取 / 真实查询 / 记录写入插件**（L1.
 | `dnsmasq` | `systemctl is-active dnsmasq`，兜底 `pgrep -x dnsmasq`（libvirt 直起进程时 systemd 无同名 unit） | `dnsmasq --version` | 配置里的 `server=` |
 | `bind9` | `systemctl is-active named` / `bind9`，兜底 `pgrep -x named` | `named -v` | `named.conf.options` 的 `forwarders` |
 | `coredns` | `systemctl is-active coredns`，兜底 `pgrep -x coredns` | `coredns -version` | 未解析（Corefile 不在只读白名单内，`note` 明示） |
+
+`dns.status` 的每个引擎同时返回 `unit`（实际探测到的 systemd 单元）与 `enabled`（`systemctl is-enabled` 原样值），启停 / 日志复用同一套单元解析。
 
 - **主引擎选择**：`engine=auto` 时按 `systemd-resolved → dnsmasq → bind9 → coredns` 取第一个已检测者；配置保存的 `engine` 作为默认值，方法入参 `engine` 可临时覆盖。
 - **监听套接字**：优先 `ss -lntup 'sport = :53'`（非 root 拿不到属主进程，只取地址/协议），`ss` 不可用时解析 `/proc/net/{tcp,tcp6,udp,udp6}`。归属规则：ss 属主进程名精确匹配 → `127.0.0.53/127.0.0.54` stub 地址启发式 → 只检测到一个引擎时全部归它；无法确定就留空，**不猜**。
@@ -137,13 +144,15 @@ dig @127.0.0.1 example.com SOA +short
 | --- | --- | --- | --- |
 | `resolved-flush-caches` | `/usr/bin/resolvectl` `flush-caches` | `dns.reload`（systemd-resolved 引擎）刷新缓存 | **禁止**（形状表无 Tail） |
 
-**为什么不是 `rndc reload` / `rndc reconfig` / `named-checkzone` / 写 zone 文件**：形状表目前只有 13 个命令
-（`nginx` / `ufw` / `iptables` / `systemctl` / `crontab` / `chmod` / `chown` / `docker` / `nft` / `resolvectl` /
-`unbound-control` / `dig` / `fail2ban-client`），**没有 `rndc`、没有 `named-checkzone`、也没有任何能写文件内容的命令**
-（无 `install` / `tee` / `sed` / `cp`），且 `systemctl` 只开放只读子命令（无 `reload`）。
-声明这些动作会被内核在安装/启用期以 `E_INVALID` 拒绝（插件直接不可用），所以本版**不声明**；
+**为什么不是 `rndc reload` / `rndc reconfig` / `named-checkzone` / 写 zone 文件**：SDK v0.5.0 的受控形状表已开放
+`systemctl start|stop|restart` 与 `nmcli connection modify ipv4.dns`，但**没有 `rndc`、没有 `named-checkzone`、也没有任何能写文件内容的命令**
+（无 `install` / `tee` / `sed` / `cp`）。声明这些动作会被内核在安装/启用期以 `E_INVALID` 拒绝（插件直接不可用），所以本版**不声明**；
 `root_action_declaration_test.go::TestBlockedDNSActionsRejectedByPolicy` 把这条边界钉成可执行断言。
 扩表属安全边界变更，必须走 kore 侧 ADR-0022 增补 + 新 SDK 版本，插件侧无法绕过。
+
+**`resolvectl dns` 的运行期 iface 缺口**：形状表的 `resolvectl dns <iface>` 要求 iface 出现在**声明 argv** 中，运行期 iface
+无法追加。因此 `dns.upstream.set` 优先走 NetworkManager（连接名与 DNS 列表走 Tail，运行期可传）；无 NM 时返回
+`E_UNSUPPORTED` + `blocked_reason=kernel_root_action_shape` + 可直接复制的手工命令，不假装成功。
 
 **argv 构造防混用**：`dns.reload` 的 resolved 分支传 `action_id` + **零追加参数**（`zone` 已在调用方被拒绝、
 `engine` 从不是入参）；`internal/dnsop/root_reload_test.go` 断言实际 `actionID` 与 `args`，并断言插件进程
@@ -246,8 +255,10 @@ resolv=[127.0.0.53]
 
 - **写路径的真实服务器验收未做**：本机（2026-11-23）没有运行中的 bind9、也没有 `rndc`；`nsupdate` / `dig` 已安装，但无 `allow-update` 的权威实例可连。写入链路由 mock 宿主单测覆盖（argv、脚本形状、校验、回滚、journal），**未连真实 DNS 服务**（不说成"已实测生效"）。
 - **zone 生命周期**：新建/删除 zone 需要改 `named.conf` 与 zone 文件（一次性系统配置），本版不在面板里做，由面板给出四段可复制命令、用户手工执行（ADR-0051）。
-- **bind9 重载 / zone 写入经提权通道未落地**：`rndc`、`named-checkzone` 与写文件命令都不在 ADR-0022 的形状表内，声明即被安装期拒绝；需 kore 侧扩展形状表 + 新 SDK 后才能补（本版只声明 `resolved-flush-caches`，bind9 reload 仍需 `sudo`）。
-- **root 成功路径未在本机验证**：本机以普通用户运行，只能验证「非 root → `E_NEED_ROOT` + hint」与「通道缺失 → `E_NEED_ROOT`」；`resolvectl flush-caches` 以 uid=0 执行的真实成功路径**未验证**（不写成已实测）。
+- **bind9 重载 / zone 写入经提权通道未落地**：`rndc`、`named-checkzone` 与写文件命令都不在 ADR-0022 的形状表内，声明即被安装期拒绝；需 kore 侧扩展形状表 + 新 SDK 后才能补（本版引擎启停用 `systemctl`、上游设置用 `nmcli`，bind9 reload 仍需 `sudo`）。
+- **`resolvectl dns` 运行期 iface 未落地**：无 NetworkManager 时 `dns.upstream.set` 只能返回 `E_UNSUPPORTED` + 手工命令；内核需把该语句扩为 `resolvectl dns` + Tail `[iface, server...]`。
+- **NM 上游设置的 DHCP 限制**：`ipv4.ignore-auto-dns` 不在受控形状内，DHCP 连接可能被重新下发覆盖；结果里明示 `note`，不宣称一定长期生效。
+- **root 成功路径未在本机验证**：本机以普通用户运行，只能验证「非 root → `E_NEED_ROOT` + hint」与「通道缺失 → `E_NEED_ROOT`」；`resolvectl flush-caches`、`systemctl start|stop|restart` 与 `nmcli connection modify/up` 以 uid=0 执行的真实成功路径**未验证**（不写成已实测）。
 - **dnsmasq / systemd-resolved / CoreDNS 写入**：没有等价的动态更新接口，写方法对它们一律 `E_UNSUPPORTED`（不静默失败）。
 - `SRV` / `CAA` / `SOA` / `PTR` 的记录读取（查询侧已支持）；`$INCLUDE` 展开（当前忽略，避免越出白名单）。
 - dnsmasq 条件转发与 libvirt 实例的配置位于 `/var/lib/libvirt/dnsmasq/`（不在只读白名单内），只做进程检测，不读其区域。

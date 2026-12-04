@@ -23,7 +23,8 @@ func TestMethodCapabilityConsistency(t *testing.T) {
 		t.Fatalf("解析 info.json: %v", err)
 	}
 	writes := map[string]bool{"dns.addRecord": true, "dns.updateRecord": true, "dns.deleteRecord": true, "dns.reload": true,
-		"dns.record.add": true, "dns.record.update": true, "dns.record.delete": true}
+		"dns.record.add": true, "dns.record.update": true, "dns.record.delete": true,
+		"dns.engine.start": true, "dns.engine.stop": true, "dns.engine.restart": true, "dns.upstream.set": true}
 	for _, m := range dnsop.Methods() {
 		key := "dns." + m
 		cap, ok := info.MethodCapabilities[key]
